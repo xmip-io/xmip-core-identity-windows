@@ -1,7 +1,5 @@
-#![forbid(unsafe_code)]
-
-//! Authenticate by Windows: a username and password through the host's
-//! SSPI, refusing where no SSPI is reachable.
+//! Authenticate by Windows: a username and password through the host's own
+//! logon, refusing where the host is not Windows.
 //!
 //! A Windows host, or the domain it belongs to, already knows its users,
 //! and the node asks it rather than keeping verifiers of its own. The first
@@ -15,14 +13,12 @@
 //! locked-out account or an expired password is refused with Win32's name
 //! for it.
 //!
-//! **No SSPI is reachable from this build.** The host facility is the
-//! [`Logon`] trait (ADR-0050, amendment 2026-09-16), and no logon binds
-//! Secur32 yet, so an authenticator that is given none refuses every logon,
-//! on every operating system, Windows included. [`InProcess`] is a security
-//! authority that lives in the process, and is what the tests prove the
-//! path against. The binding may call Secur32 from one named file that
-//! allows unsafe code (ADR-0050, amendment 2026-09-25) and is not written:
-//! open problem 317. A Kerberos ticket or an NTLM exchange is `kerberos`'s
+//! The host facility is the [`Logon`] trait (ADR-0050, amendment
+//! 2026-09-16). On Windows it is `LogonUserW`, called from the one file of
+//! this crate that may hold unsafe code; [`Unreachable`] stands in its place
+//! elsewhere, and refuses every logon saying so. [`InProcess`] is a security
+//! authority that lives in the process, which the tests prove the path
+//! against. A Kerberos ticket or an NTLM exchange is `kerberos`'s
 //! or `ntlm`'s to verify; this mechanism keeps its own name, `windows`, so
 //! an Acceptance can say which verifier a Location uses.
 //!
@@ -33,6 +29,8 @@
 
 pub mod account;
 pub mod logon;
+#[cfg(windows)]
+pub mod logon_user;
 
 pub use account::Account;
 pub use logon::{InProcess, Logon, Outcome, UNREACHABLE, Unreachable};
@@ -46,7 +44,7 @@ use identify::evidence::PASSWORD;
 use xcore::{Assurance, IdentityClass, Layer, Mechanism};
 
 /// The mechanism this module implements, declared here: a credential
-/// proven by the host's SSPI.
+/// proven by the host's own logon.
 #[must_use]
 pub fn mechanism() -> Mechanism {
     Mechanism::declare(
@@ -81,14 +79,16 @@ impl fmt::Debug for WindowsAuthenticator {
 }
 
 impl WindowsAuthenticator {
-    /// Authenticates against the facility this build reaches, which is
-    /// none: every logon is refused with the reason until
-    /// [`WindowsAuthenticator::with_facility`] gives it one.
+    /// Authenticates against the host's own logon facility; every logon is
+    /// refused with the reason where the host is not Windows.
     #[must_use]
     pub fn new() -> Self {
         Self {
             domain: None,
-            facility: Box::new(Unreachable),
+            facility: cfg_select! {
+                windows => Box::new(logon_user::LogonUser),
+                _ => Box::new(Unreachable),
+            },
         }
     }
 
@@ -171,15 +171,15 @@ mod tests {
     }
 
     #[test]
-    fn a_real_logon_is_refused_with_the_reason_on_every_operating_system() {
-        let verifier = WindowsAuthenticator::default();
+    fn where_the_host_is_not_windows_a_logon_is_refused_with_the_reason() {
+        let verifier = WindowsAuthenticator::default().with_facility(Unreachable);
         let failure = verifier
             .verify(&claim("CORP\\alice", "pencil"))
             .expect_err("the logon should be refused");
         assert!(
             failure
                 .message
-                .starts_with("no SSPI is reachable from this build"),
+                .starts_with("no Windows logon is reachable on this host"),
             "{}",
             failure.message
         );
@@ -325,7 +325,7 @@ mod tests {
         assert_eq!(identity.party_id, Some(PartyId::new(9)));
         assert_eq!(identity.verified, Verified::Proven);
 
-        let unbound = WindowsAuthenticator::new();
+        let unbound = WindowsAuthenticator::new().with_facility(Unreachable);
         let refusal = authenticate(&acceptance, &[&unbound], &Registry, &filed)
             .expect_err("the logon should be refused");
         assert_matches!(

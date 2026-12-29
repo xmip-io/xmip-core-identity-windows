@@ -1,16 +1,10 @@
-//! The logon: the host facility, as a trait, with the two implementations
-//! this build has.
+//! The logon: the host facility, as a trait.
 //!
 //! On Windows a username and password are proven by handing them to the
-//! Security Support Provider Interface — `AcquireCredentialsHandle` and an
-//! `AcceptSecurityContext` loop under Negotiate, or `LogonUser` over it —
-//! which is a call into C, and `unsafe_code = "forbid"` stands in every
-//! crate of the estate (ADR-0050, amendment 2026-09-16). So the facility is
-//! a trait. [`Unreachable`] is what a node gets unless it is given another:
-//! it refuses every logon, on every operating system, Windows included, and
+//! Local Security Authority, by `LogonUserW`. [`Unreachable`] is what
+//! stands there on every other operating system: it refuses every logon and
 //! says why. [`InProcess`] is a security authority that lives in the
-//! process, which is what the tests run against and what a binding will be
-//! measured against when the owner rules on where unsafe may live.
+//! process, which is what the tests run against.
 
 use std::fmt;
 
@@ -19,7 +13,7 @@ use authenticate::AuthenticateError;
 use authenticate::store::CredentialStore;
 
 /// Why [`Unreachable`] refuses, word for word.
-pub const UNREACHABLE: &str = "no SSPI is reachable from this build";
+pub const UNREACHABLE: &str = "no Windows logon is reachable on this host";
 
 /// What the host concluded, by the Win32 errors a logon meets.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -29,24 +23,69 @@ pub enum Outcome {
     /// `ERROR_LOGON_FAILURE`: unknown user name or bad password; Windows
     /// does not say which.
     LogonFailure,
+    /// `ERROR_ACCOUNT_RESTRICTION`: the account may not log on so — an empty
+    /// password, or a policy.
+    AccountRestriction,
+    /// `ERROR_INVALID_LOGON_HOURS`: the account may not log on at this hour.
+    InvalidLogonHours,
+    /// `ERROR_INVALID_WORKSTATION`: the account may not log on to this host.
+    InvalidWorkstation,
     /// `ERROR_PASSWORD_EXPIRED`: the password is right and must be changed.
     PasswordExpired,
     /// `ERROR_ACCOUNT_DISABLED`: the password is right and the account is
     /// disabled.
     AccountDisabled,
+    /// `ERROR_LOGON_TYPE_NOT_GRANTED`: the account may not be reached over
+    /// the network.
+    LogonTypeNotGranted,
+    /// `ERROR_ACCOUNT_EXPIRED`: the password is right and the account is
+    /// over.
+    AccountExpired,
+    /// `ERROR_PASSWORD_MUST_CHANGE`: the password is right and must be
+    /// changed before the first logon.
+    PasswordMustChange,
     /// `ERROR_ACCOUNT_LOCKED_OUT`: the account takes no logon for now.
     AccountLockedOut,
 }
 
 impl Outcome {
+    /// Every outcome that is a verdict on the credential and refuses it.
+    const REFUSALS: [Self; 10] = [
+        Self::LogonFailure,
+        Self::AccountRestriction,
+        Self::InvalidLogonHours,
+        Self::InvalidWorkstation,
+        Self::PasswordExpired,
+        Self::AccountDisabled,
+        Self::LogonTypeNotGranted,
+        Self::AccountExpired,
+        Self::PasswordMustChange,
+        Self::AccountLockedOut,
+    ];
+
+    /// The refusal the Win32 error `code` is; `None` where it is no verdict
+    /// on the credential, a domain that did not answer say.
+    #[must_use]
+    pub fn of(code: u32) -> Option<Self> {
+        Self::REFUSALS
+            .into_iter()
+            .find(|refusal| refusal.code() == code)
+    }
+
     /// The Win32 error code.
     #[must_use]
     pub const fn code(self) -> u32 {
         match self {
             Self::Success => 0,
             Self::LogonFailure => 1326,
+            Self::AccountRestriction => 1327,
+            Self::InvalidLogonHours => 1328,
+            Self::InvalidWorkstation => 1329,
             Self::PasswordExpired => 1330,
             Self::AccountDisabled => 1331,
+            Self::LogonTypeNotGranted => 1385,
+            Self::AccountExpired => 1793,
+            Self::PasswordMustChange => 1907,
             Self::AccountLockedOut => 1909,
         }
     }
@@ -57,6 +96,12 @@ impl Outcome {
         match self {
             Self::Success => "ERROR_SUCCESS",
             Self::LogonFailure => "ERROR_LOGON_FAILURE",
+            Self::AccountRestriction => "ERROR_ACCOUNT_RESTRICTION",
+            Self::InvalidLogonHours => "ERROR_INVALID_LOGON_HOURS",
+            Self::InvalidWorkstation => "ERROR_INVALID_WORKSTATION",
+            Self::LogonTypeNotGranted => "ERROR_LOGON_TYPE_NOT_GRANTED",
+            Self::AccountExpired => "ERROR_ACCOUNT_EXPIRED",
+            Self::PasswordMustChange => "ERROR_PASSWORD_MUST_CHANGE",
             Self::PasswordExpired => "ERROR_PASSWORD_EXPIRED",
             Self::AccountDisabled => "ERROR_ACCOUNT_DISABLED",
             Self::AccountLockedOut => "ERROR_ACCOUNT_LOCKED_OUT",
@@ -76,16 +121,15 @@ pub trait Logon: Send + Sync {
     fn logon(&self, account: &Account, password: &str) -> Result<Outcome, AuthenticateError>;
 }
 
-/// The facility of a build that binds none: every logon is refused with the
-/// reason.
+/// The facility of a host that is not Windows: every logon is refused with
+/// the reason.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Unreachable;
 
 impl Logon for Unreachable {
     fn logon(&self, account: &Account, _password: &str) -> Result<Outcome, AuthenticateError> {
         Err(AuthenticateError::new(format!(
-            "{UNREACHABLE}: binding Secur32 takes unsafe code, which the estate forbids, so \
-             '{account}' was not logged on"
+            "{UNREACHABLE}: it is not Windows, so '{account}' was not logged on"
         )))
     }
 }
@@ -201,6 +245,10 @@ mod tests {
         assert_eq!(Outcome::PasswordExpired.name(), "ERROR_PASSWORD_EXPIRED");
         assert_eq!(Outcome::AccountDisabled.code(), 1331);
         assert_eq!(Outcome::AccountLockedOut.code(), 1909);
+        assert_eq!(Outcome::of(1907), Some(Outcome::PasswordMustChange));
+        // The domain has no logon server to ask: no verdict on anyone.
+        assert_eq!(Outcome::of(1311), None);
+        assert_eq!(Outcome::of(0), None);
     }
 
     #[test]
