@@ -8,8 +8,8 @@
 //! with, or on the host itself where none was. Windows compares both halves
 //! without regard to case.
 
-use authenticate::AuthenticateError;
-use identify::UserPrincipalName;
+use identity::authenticate::AuthenticateError;
+use identity::identify::UserPrincipalName;
 use std::fmt;
 
 /// A user and the domain it is looked up in.

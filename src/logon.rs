@@ -9,8 +9,8 @@
 use std::fmt;
 
 use crate::account::Account;
-use authenticate::AuthenticateError;
-use authenticate::store::CredentialStore;
+use identity::authenticate::AuthenticateError;
+use identity::authenticate::store::CredentialStore;
 
 /// Why [`Unreachable`] refuses, word for word.
 pub const UNREACHABLE: &str = "no Windows logon is reachable on this host";

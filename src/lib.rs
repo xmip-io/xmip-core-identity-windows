@@ -37,10 +37,10 @@ pub use logon::{InProcess, Logon, Outcome, UNREACHABLE, Unreachable};
 
 use std::fmt;
 
-use authenticate::{AuthenticateError, Authenticator};
 use context::Verified;
-use identify::Presented;
-use identify::evidence::PASSWORD;
+use identity::authenticate::{AuthenticateError, Authenticator};
+use identity::identify::Presented;
+use identity::identify::evidence::PASSWORD;
 use xcore::{Assurance, IdentityClass, Layer, Mechanism};
 
 /// The mechanism this module implements, declared here: a credential
@@ -120,7 +120,7 @@ impl Authenticator for WindowsAuthenticator {
     }
 
     fn verify(&self, presented: &Presented) -> Result<Verified, AuthenticateError> {
-        authenticate::account::user_claim(presented, &self.mechanism())?;
+        identity::authenticate::account::user_claim(presented, &self.mechanism())?;
         let password = presented.proof(PASSWORD).ok_or_else(|| {
             AuthenticateError::new(format!(
                 "no '{PASSWORD}' proof was presented with the username '{}'",
@@ -129,7 +129,7 @@ impl Authenticator for WindowsAuthenticator {
         })?;
         let account = Account::parse(&presented.value, self.domain.as_deref())?;
         if let Some(read) = account.principal() {
-            authenticate::account::same_account(presented, &read)?;
+            identity::authenticate::account::same_account(presented, &read)?;
         }
         match self.facility.logon(&account, password)? {
             Outcome::Success => Ok(Verified::Proven),
@@ -146,9 +146,9 @@ impl Authenticator for WindowsAuthenticator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use authenticate::mechanism;
-    use authenticate::{Acceptance, PartyRegistry, Refusal, authenticate};
-    use identify::evidence;
+    use identity::authenticate::mechanism;
+    use identity::authenticate::{Acceptance, PartyRegistry, Refusal, authenticate};
+    use identity::identify::evidence;
     use std::assert_matches;
     use xcore::{PartyId, Purpose};
 

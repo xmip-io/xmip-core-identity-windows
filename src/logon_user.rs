@@ -17,8 +17,8 @@ use std::ffi::c_void;
 use std::os::windows::io::{FromRawHandle, OwnedHandle};
 use std::ptr;
 
-use authenticate::AuthenticateError;
-use authenticate::zeroed::Zeroizing;
+use identity::authenticate::AuthenticateError;
+use identity::authenticate::zeroed::Zeroizing;
 
 use crate::account::Account;
 use crate::logon::{Logon, Outcome};
